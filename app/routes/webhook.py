@@ -1,15 +1,18 @@
 from fastapi import APIRouter, Request
-import httpx
+import logging
+import asyncio
+from typing import Dict, List
 
 from app.storage import MEETINGS
+from app.routes.transcript import process_transcript_data
 from app.summary import generate_summaries
 
 router = APIRouter(prefix="/webhook", tags=["webhook"])
 
-RECALL_API_KEY = "YOUR_RECALL_API_KEY"
+logger = logging.getLogger(__name__)
 
 
-# 1️⃣ WEBHOOK HANDLER
+# ✅ WEBHOOK HANDLER (ONLY ONE)
 @router.post("/recall")
 async def recall_webhook(request: Request):
     payload = await request.json()
@@ -17,93 +20,98 @@ async def recall_webhook(request: Request):
     event = payload.get("event")
     data = payload.get("data", {})
 
+    # Recall.ai sends bot_id inside data.bot.id or data.bot_id
+    bot_id = (
+        data.get("bot_id")
+        or (data.get("bot") or {}).get("id")
+    )
+    status_code = (data.get("status") or {}).get("code", "")
+
+    print(f"[WEBHOOK] event={event} | bot_id={bot_id} | status={status_code}")
+    print(f"[WEBHOOK] full payload: {payload}")
+    logger.info("Webhook event=%s bot_id=%s status=%s", event, bot_id, status_code)
+
+    # bot.status_change is the main event Recall.ai sends
+    if event == "bot.status_change":
+        if status_code in ("call_ended", "done", "fatal"):
+            print(f"[WEBHOOK] ✅ Bot {bot_id} left the meeting — status: {status_code}")
+        elif status_code == "in_call_recording":
+            print(f"[WEBHOOK] 🎥 Bot {bot_id} is now recording")
+        elif status_code == "joining_call":
+            print(f"[WEBHOOK] 🔄 Bot {bot_id} is joining the call")
+        return {"status": "ok"}
+
+    # Legacy event names (keep for backward compat)
     meeting_id = data.get("meeting_id")
+    if meeting_id:
+        MEETINGS.setdefault(meeting_id, {"status": "unknown", "summary": None})
+        if event == "meeting_ended":
+            MEETINGS[meeting_id]["status"] = "completed"
+            asyncio.create_task(_handle_meeting_ended(meeting_id, data))
+        elif event == "transcript_ready":
+            MEETINGS[meeting_id]["status"] = "processing"
+            asyncio.create_task(_handle_transcript_ready(meeting_id, data))
 
-    if event == "meeting_started":
-        MEETINGS[meeting_id] = {"status": "started"}
-
-    elif event == "meeting_ended":
-        if meeting_id in MEETINGS:
-            MEETINGS[meeting_id]["status"] = "ended"
-
-    elif event == "transcript_ready":
-        transcript_id = data.get("transcript_id")
-
-        await process_transcript(meeting_id, transcript_id)
-
-    return {"status": "ok"}
+    return {"status": "ok", "event": event}
 
 
-# 2️⃣ FETCH TRANSCRIPT
-async def fetch_transcript(transcript_id: str):
-    url = f"https://api.recall.ai/v1/transcripts/{transcript_id}"
+async def _handle_transcript_ready(meeting_id: str, data: dict):
+    """Background task that fetches the transcript, generates summaries, and updates MEETINGS."""
+    try:
+        print(f"Start processing transcript for meeting {meeting_id}...")
 
-    headers = {
-        "Authorization": f"Bearer {RECALL_API_KEY}"
-    }
+        # Try several common locations for a transcript id in the webhook payload
+        transcript_id = (
+            data.get("transcript_id")
+            or data.get("id")
+            or (data.get("transcript") or {}).get("id")
+        )
 
-    async with httpx.AsyncClient() as client:
-        response = await client.get(url, headers=headers)
-        return response.json()
+        if not transcript_id:
+            logger.warning("No transcript_id found in webhook data for meeting %s", meeting_id)
+            MEETINGS[meeting_id]["status"] = "error"
+            MEETINGS[meeting_id]["summary"] = {"error": "missing transcript_id"}
+            return
 
+        grouped, raw = await process_transcript_data(transcript_id)
 
-# 3️⃣ PROCESS TRANSCRIPT
-async def process_transcript(meeting_id: str, transcript_id: str):
-    data = await fetch_transcript(transcript_id)
+        print(f"Transcript fetched for {meeting_id}, generating summaries...")
 
-    segments = data.get("segments", [])
-    participants = data.get("participants", [])
+        summaries = await generate_summaries(grouped)
 
-    # Step 1: Speaker mapping
-    speaker_map = build_speaker_map(participants)
+        # Save results in memory store
+        MEETINGS[meeting_id]["summary"] = {
+            "summaries": summaries,
+            "raw": raw
+        }
+        MEETINGS[meeting_id]["status"] = "completed"
 
-    # Step 2: Group by speaker
-    grouped = {}
+        print(f"Generated summaries for meeting {meeting_id}")
+        logger.info("Generated summaries for meeting %s", meeting_id)
 
-    for seg in segments:
-        speaker = seg.get("speaker")  # speaker_0
-        text = seg.get("text")
-
-        name = speaker_map.get(speaker, speaker)
-
-        grouped.setdefault(name, []).append(text)
-
-    # Step 3: Generate summaries
-    summaries = await generate_summaries(grouped)
-
-    # Step 4: Store result
-    MEETINGS[meeting_id] = {
-        "status": "completed",
-        "summary": summaries
-    }
+    except Exception as e:
+        logger.exception("Error processing transcript for meeting %s: %s", meeting_id, e)
+        MEETINGS[meeting_id]["status"] = "error"
+        MEETINGS[meeting_id]["summary"] = {"error": str(e)}
 
 
-# 4️⃣ SPEAKER MAPPING
-def build_speaker_map(participants):
-    mapping = {}
+async def _handle_meeting_ended(meeting_id: str, data: dict):
+    """Optional background handler for meeting end events.
 
-    for p in participants:
-        speaker = p.get("speaker")   # speaker_0
-        name = p.get("name")         # John
+    Keeps the endpoint fast while allowing optional post-meeting actions
+    and extra logging to aid debugging when webhooks arrive.
+    """
+    try:
+        print(f"_handle_meeting_ended running for {meeting_id}")
+        logger.debug("Meeting ended handler payload: %s", data)
 
-        if speaker and name:
-            mapping[speaker] = name
+        # Example: ensure a summary exists; if not, mark as awaiting transcript
+        summary = MEETINGS.get(meeting_id, {}).get("summary")
+        if not summary:
+            MEETINGS[meeting_id]["status"] = "waiting_for_transcript"
+            logger.info("No summary present for meeting %s at end; marked waiting_for_transcript", meeting_id)
+        else:
+            logger.info("Meeting %s ended and already has summary", meeting_id)
 
-    return mapping
-
-
-# 5️⃣ GET SUMMARY API
-@router.get("/summary/{meeting_id}")
-async def get_summary(meeting_id: str):
-    meeting = MEETINGS.get(meeting_id)
-
-    if not meeting:
-        return {"message": "Meeting not found"}
-
-    if "summary" not in meeting:
-        return {"message": "Summary not ready yet"}
-
-    return {
-        "meeting_id": meeting_id,
-        "summary": meeting["summary"]
-    }
+    except Exception:
+        logger.exception("Error in meeting ended handler for %s", meeting_id)

@@ -24,9 +24,8 @@ from app.recall_client import RecallAIClient
 from app.routes.bots import parse_meeting_url
 
 # OpenAI client for vision+text analysis
-from app.speaker_detector import get_speaker_detector
-from app.audio_processor import AudioBuffer
 from app.compliance_engine import ComplianceEngine
+from app.speaker_detector import get_speaker_detector
 
 
 from app.storage import MEETINGS
@@ -100,7 +99,8 @@ if OpenAIClient is not None:
         logger.warning("OpenAI client not initialized: %s", e)
 
 # Compliance analysis state (initialized after dependencies)
-_audio_buffer = AudioBuffer(max_seconds= settings.AUDIO_BUFFER_SECONDS if hasattr(settings, "AUDIO_BUFFER_SECONDS") else 120)
+# Audio buffer and processor were removed; keep audio disabled by default.
+_audio_buffer = None
 _compliance_engine = None
 
 

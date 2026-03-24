@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     # Public URL for RTMP (needed for Recall.ai callback)
     # Use ngrok or similar for local development: https://your-ngrok-url.ngrok.io
     PUBLIC_RTMP_URL: Optional[str] = None
+
+    # Public webhook URL (Cloudflare tunnel / ngrok) for Recall.ai to POST events
+    PUBLIC_WEBHOOK_URL: Optional[str] = None
     
     # Google Cloud Video Intelligence API Configuration
     GOOGLE_CLOUD_PROJECT_ID: Optional[str] = None
@@ -51,7 +54,7 @@ class Settings(BaseSettings):
         case_sensitive=True
     )
 
-    @field_validator("PUBLIC_WS_URL", mode="before")
+    @field_validator("PUBLIC_WS_URL", "PUBLIC_WEBHOOK_URL", mode="before")
     @classmethod
     def strip_ws_url(cls, v):
         if isinstance(v, str):

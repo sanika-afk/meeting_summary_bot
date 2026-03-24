@@ -1,15 +1,21 @@
 import httpx
 from typing import Dict, List, Tuple
 
-from app.config import RECALL_API_KEY
+from app.config import settings
 
 
 # 1️⃣ Fetch transcript from Recall
 async def fetch_transcript(transcript_id: str) -> dict:
-    url = f"https://api.recall.ai/v1/transcripts/{transcript_id}"
+    """Fetch transcript JSON from Recall API using configured settings."""
+    base = getattr(settings, "RECALL_AI_BASE_URL", "https://api.recall.ai/v1")
+    url = f"{base.rstrip('/')}/transcripts/{transcript_id}"
+
+    api_key = getattr(settings, "RECALL_AI_API_KEY", None)
+    if not api_key:
+        raise RuntimeError("RECALL_AI_API_KEY not configured in settings")
 
     headers = {
-        "Authorization": f"Bearer {RECALL_API_KEY}"
+        "Authorization": f"Token {api_key}"
     }
 
     async with httpx.AsyncClient() as client:

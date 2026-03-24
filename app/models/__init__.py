@@ -1,41 +1,41 @@
-"""
-Models package initialization.
-"""
-# Bot models (from models.py)
-from app.models_legacy import (
-    CreateBotRequest,
-    BotResponse,
-    BotStatusResponse,
-)
+from pydantic import BaseModel, HttpUrl
+from typing import Optional, Dict, Any
+from datetime import datetime
 
-# Transcript models (from models/transcript.py)
-from app.models.transcript import (
-    TranscriptSegment,
-    AIFlag,
-    ReviewerAction,
-    SessionFeedback,
-    FlagValidationRequest,
-    FlagEditRequest,
-    FlagCommentRequest,
-    SessionFeedbackRequest,
-    TranscriptResponse,
-    FlagListResponse,
-)
+
+class CreateBotRequest(BaseModel):
+    meeting_url: HttpUrl
+    stream_key: Optional[str] = None
+    video_layout: str = "speaker_view"
+    auto_leave: bool = True
+    bot_name: str = "Meeting Bot"
+    transcription_language: Optional[str] = None
+
+
+class BotResponse(BaseModel):
+    id: str
+    status: str
+    bot_name: Optional[str] = None
+    stream_key: Optional[str] = None
+    meeting_url: Optional[str] = None
+    meeting_metadata: Optional[Dict[str, Any]] = None
+    created_at: Optional[str] = None
+    error_message: Optional[str] = None
+
+
+class BotStatusResponse(BaseModel):
+    id: str
+    status: str
+    bot_name: Optional[str] = None
+    meeting_url: Optional[str] = None
+    meeting_metadata: Optional[Dict[str, Any]] = None
+    recording: Optional[Dict[str, Any]] = None
+    created_at: Optional[str] = None
+    error_message: Optional[str] = None
+
 
 __all__ = [
-    # Bot models
     "CreateBotRequest",
     "BotResponse",
     "BotStatusResponse",
-    # Transcript models
-    "TranscriptSegment",
-    "AIFlag",
-    "ReviewerAction",
-    "SessionFeedback",
-    "FlagValidationRequest",
-    "FlagEditRequest",
-    "FlagCommentRequest",
-    "SessionFeedbackRequest",
-    "TranscriptResponse",
-    "FlagListResponse",
 ]

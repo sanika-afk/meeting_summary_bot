@@ -7,14 +7,14 @@ from pathlib import Path
 import logging
 import sys
 
-from app.routes import bots, rtmp, analysis, live, transcripts
 from app.routes import webhook
+from app.routes import bots
 from app.config import settings
 import httpx
 
+
 # Ensure app loggers show in uvicorn console
-_app_log = logging.getLogger("app")
-_app_log.setLevel(logging.INFO)
+logging.getLogger("app").setLevel(logging.INFO)
 
 app = FastAPI(
     title="Universal Meeting Bot",
